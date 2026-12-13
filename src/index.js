@@ -1073,6 +1073,34 @@ function appStorePayload() {
  *     `LibraryCacheRefresher` turns into -1. A zero would read as already
  *     expired, so the field is null rather than 0.
  */
+/**
+ * The item shape inside an entitlement node. OCMS deserializes it onto
+ * `com.oculus.horizon.api.common.Item`, whose Gson fields are the ones kept
+ * here; everything else `storeItemNode()` builds for the store screens (long
+ * descriptions, offers, reviews, screenshots, the duplicated
+ * `supported_binaries`) is dead weight in this response. With the full node
+ * the connection was 562 entries / ~1.97 MB, re-parsed by OCMS on every
+ * library refetch on a GearVR-era phone - and OCMS refetches on every
+ * relaunch, so a crash-looping OCMS pays that parse every couple of seconds.
+ * `is_viewer_entitled` stays for the VR library tiles, which read the same
+ * connection through Relay.
+ */
+function entitlementItemNode(item) {
+  const node = storeItemNode(item);
+  const keep = [
+    '__typename', 'id', 'display_name',
+    'app_viewer_id', 'category', 'chromecast_audio_enabled', 'comfort_rating',
+    'cover_landscape_image', 'cover_square_image',
+    'developer_filtered_livestreaming_status', 'grouping',
+    'is_demo_of', 'is_viewer_entitled', 'latest_supported_binary',
+    'livestreaming_audio_hooking_enabled', 'microphone_usage',
+    'min_recommended_version_code', 'min_required_version_code', 'platform',
+    'quality_ratings_by_viewer', 'share_capabilities',
+    'supported_input_devices_list', 'supported_player_modes',
+  ];
+  return Object.fromEntries(keep.filter((key) => key in node).map((key) => [key, node[key]]));
+}
+
 function activeEntitlementsPayload() {
   return {
     nodes: Object.values(STORE.items).map((item) => ({
@@ -1082,7 +1110,7 @@ function activeEntitlementsPayload() {
       id: item.id,
       last_used: 0,
       signed_token: ENTITLEMENT_TOKEN,
-      item: storeItemNode(item),
+      item: entitlementItemNode(item),
     })),
   };
 }
@@ -1132,6 +1160,13 @@ function graphqlResponse(params, session) {
   const entitlements = ownsEntitlements ? activeEntitlementsPayload() : null;
   if (!USER_ROOTS.has(root)) {
     if (!ownsEntitlements) return { [root]: payload };
+    // `entitlements: me { active_android_entitlements { ... } }` selects only
+    // the connection under its root. Answering the whole superset payload
+    // alongside it made OCMS parse the entire response table on every
+    // library refetch, on top of the 562 entitlement nodes.
+    if (root === 'entitlements') {
+      return { entitlements: { active_android_entitlements: entitlements } };
+    }
     return { [root]: { ...payload, active_android_entitlements: entitlements } };
   }
 

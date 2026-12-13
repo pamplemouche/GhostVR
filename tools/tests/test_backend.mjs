@@ -511,6 +511,17 @@ console.log('\n--- OCMS: the library queries carry their arguments in `variables
   check('every entitlement id is a store id',
     (entNodes || []).every((n) => typeof n.id === 'string' && n.id.startsWith('gv:')),
     JSON.stringify((entNodes || []).slice(0, 3).map((n) => n.id)));
+  // OCMS re-parses this connection on every library refetch (and on every
+  // relaunch), so it must stay lean: the full store node per entry made it
+  // ~1.97 MB. The Item model fields stay; store-screen bulk does not.
+  check('entitlement items carry no store-screen bulk',
+    (entNodes || []).every((n) => !('display_long_description' in (n.item || {}))
+      && !('supported_binaries' in (n.item || {}))
+      && !('current_offer' in (n.item || {}))),
+    JSON.stringify(Object.keys(entNodes?.[0]?.item || {})));
+  check('the entitlements response stays under 1 MB',
+    JSON.stringify(bEnt2).length < 1_000_000,
+    `${JSON.stringify(bEnt2).length} bytes for ${(entNodes || []).length} nodes`);
 
   // Pick a real catalogue id to ask an update for.
   const rSec = await call('/oculus/graphql?doc=' + encodeURIComponent(

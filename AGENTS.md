@@ -809,3 +809,75 @@ apktool does not carry `original/META-INF` into the rebuilt APK, so the rebuilt
 package has no `OCULUS.OSIG` and no v1 signature until `uber-apk-signer` adds
 its own. `apktool.yml` lists `META-INF/OCULUS.OSIG` under `doNotCompress`, which
 only stops compression if the file is present.
+
+## Install coherence: the suite goes in whole, from one artifact
+
+Static audit of all ten manifests (2026-12-13). The suite only works
+installed complete, from a single artifact, with a single signing key:
+
+- `com.oculus.horizon` and `com.oculus.home` share
+  `android:sharedUserId="com.oculus.uid"`, so both need the same certificate.
+  A surviving original of either blocks the other; a missing Horizon also
+  means no `com.oculus.horizon.gatekeeper` provider, which by itself hides
+  the Home menu.
+- Horizon defines the signature permissions OCMS and the runtime request
+  (`com.oculus.horizon.permission.ACCESS`, `com.oculus.horizon.auth`,
+  `com.oculus.installer.PROXY_INSTALL`). Install Horizon first; OCMS's auth
+  receiver is protected by `horizon.auth`, so without the grant OCMS never
+  receives credential changes even when Horizon considers itself signed in.
+- `oculus.render_notification` is defined by both `vrshell.home` and
+  `systemutilities` - the only duplicate defined permission in the suite.
+  Same key on both sides installs fine; different keys (or a surviving
+  original) make the second one fail, which is exactly a menu package.
+- No duplicate provider authority exists. The suite is almost entirely
+  `armeabi-v7a`-only (OCMS also ships `x86`; only System Driver ships
+  `arm64-v8a`), so on a phone where OCMS installs and starts, ABI alone does
+  not explain a missing menu package.
+- Two 9.0.0 generations coexist (`.232` shell side, `.257` phone side) and
+  every tree has `versionCode=99999999`, so Android cannot tell artifacts
+  apart. The Recompile workflow pins apktool 2.9.3 (the decompile version)
+  and uber-apk-signer 1.3.0, and fails if the artifact is not the complete
+  suite.
+
+Suggested install order, all from the same artifact: Horizon and Oculus VR,
+then OCMS and the runtime, then Home, System Activities, System Driver and
+System Utilities.
+
+## OCMS crash-loop: who relaunches it, and where it can die
+
+No literal 2-second timer exists in the OCMS startup paths. The relauncher
+is `GearVRLogger` (copies in Home, Horizon, the runtime, System Driver,
+System Utilities and OCMS itself): it binds
+`UnifiedTelemetryService` with `BIND_AUTO_CREATE` and rebinds immediately on
+`binderDied()`. The observed ~2 s period is start + crash + relaunch time.
+
+Startup order, none of it guarded by a try/catch around the sequence:
+`OCMSApplication.onCreate` (FbInjector, `SoLoader.init`, delegate injection)
+-> `StandaloneApplicationLike.onCreate` (ACRA, native
+`BreakpadManager.start`, `UnifiedTelemetryLogger.init`) ->
+`AppInitializer.run` (14 `INeedInit` modules, constructed via `Lazy.get()`
+before any per-module log, then `init()` each). Content providers
+initialize lazily on first IPC and wait on `AppInitLock`, so a provider
+query blocks and then dies with the process; `LibraryProvider` injection at
+first IPC is its own repeatable failure point. A trusted-caller
+`SecurityException` is returned to the caller over Binder and does not by
+itself kill the OCMS process.
+
+The discriminating log sequence is: `ACRA init` ->
+`UnifiedTelemetryLogger mIsStandAloneDevice` -> `binding with
+com.oculus.ocms.unifiedtelemetryservice...` / `bindResult` -> last
+`Initializing module:` -> `running queryAll` / `running refetch` ->
+`binderDied`. Where it stops is the suspect.
+
+## Entitlements must stay lean
+
+`active_android_entitlements` lists all 562 catalogue apps and OCMS
+re-parses it on every library refetch - which, with the telemetry binding
+above, means on every relaunch of a crash-looping OCMS. Embedding the full
+`storeItemNode()` per entry (long descriptions, offers, reviews, the
+duplicated `supported_binaries`) plus the whole superset payload under the
+`entitlements` root made the response ~1.97 MB. `entitlementItemNode()`
+keeps only the `com.oculus.horizon.api.common.Item` Gson fields (plus
+`__typename` and `is_viewer_entitled` for the VR library tiles), and the
+`entitlements` root answers only the connection: ~0.87 MB, guarded by a
+<1 MB test in `tools/tests/test_backend.mjs`.
