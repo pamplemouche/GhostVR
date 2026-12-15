@@ -1124,9 +1124,16 @@ function entitlementItemNode(item) {
   return kept;
 }
 
+// OCMS refetch sends app_binary_info for EVERY entitlement as one GET;
+// Cloudflare closes URLs over 16,296 chars (measured 2026-12-15), which
+// caps the chain at ~170 apps. 150 keeps a margin for longer ids. The
+// store still lists all 562 and unitary install is unaffected; raise or
+// remove this once the client chunks fetchAssetList.
+const ENTITLEMENT_CAP = 150;
+
 function activeEntitlementsPayload() {
   return {
-    nodes: Object.values(STORE.items).map((item) => ({
+    nodes: Object.values(STORE.items).slice(0, ENTITLEMENT_CAP).map((item) => ({
       grant_reason: 'PAID_OFFER',
       grant_time: 0,
       expiration_time: null,
@@ -1736,7 +1743,7 @@ function handlePaymentToken() {
 
 /** POST /oculus/video_upload_start */
 function handleUploadStart() {
-  return json({ upload_id: 'ghostvr-upload-1', uri: null });
+  return json({ upload_id: 'ghostvr-upload-1', upload_session_id: 'ghostvr-upload-1', success: true, uri: null });
 }
 
 /** GET /oculus/user_heartbeat — presence ping. */
@@ -1876,6 +1883,9 @@ async function route(request, url, session) {
     return handlePaymentToken();
   }
   if (match(path, method, [[null, '/video_upload_start']])) return handleUploadStart();
+  if (match(path, method, [[null, '/video_upload_transfer'], [null, '/video_upload_submit']])) {
+    return json({ success: true });
+  }
   if (match(path, method, [[null, '/user_heartbeat'], [null, '/heartbeat']])) return handleHeartbeat();
   if (match(path, method, [[null, '/reset_password_for_user'], [null, '/auth/token/revoke'], [null, '/oauth2/revoke'], [null, '/oauth2/v4/token']])) {
     return json({ success: true });
