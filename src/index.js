@@ -16,6 +16,7 @@
 // GraphQL (`node(<category>) { all_items... }`) and for the install URI through
 // `app_binary_update`; both are answered from this table.
 import { STORE } from './store_data.js';
+import { STORE_SIZES } from './store_sizes.js';
 
 
 // The only asset the client asks for before an account exists. Everything else
@@ -32,10 +33,10 @@ const DEVICE_SECRET = 'ghostvr_device_secret';
 // session cookie so it survives across isolates; see the session block below.
 const ARC_BASE = 'https://arc.pamplemouche.com';
 
-// The store's own size for an APK binary. The vault serves ~100 MB per title;
-// this is the `size` the install progress bar counts against. It is deliberately
-// generous: understating it makes the bar hit 100% before the download ends.
+// Fallback APK size; real per-title sizes (5 MB to 1.9 GB, measured on the
+// vault) live in store_sizes.js and drive the install progress bar.
 const STORE_BINARY_SIZE = 200 * 1024 * 1024;
+const binarySize = (item) => STORE_SIZES[item?.id] || STORE_BINARY_SIZE;
 
 // The download origin handed out for an install. The vault is the source today
 // because the binaries cannot live in git (562 x ~100 MB); a self-hosted mirror
@@ -638,7 +639,7 @@ function binaryUpdateResponse(params) {
       new_binary: {
         id: itemId,
         uri: apkUri(item),
-        size: STORE_BINARY_SIZE,
+        size: binarySize(item),
         // No OBB in the vault catalogue; the field is concrete on the model, so
         // it is null rather than absent. `obb_binary { uri }` is null-guarded
         // everywhere it is read.
@@ -741,7 +742,7 @@ function updateForAppId(appId) {
       new_binary: {
         id: appId,
         uri: apkUri(item),
-        size: STORE_BINARY_SIZE,
+        size: binarySize(item),
         // `AndroidBinary extends UpdateBinary`, and the installer puts the
         // checksum and signature straight into `UpdateConfig`, so they are
         // present-and-empty rather than null. `external_signatures` is declared
@@ -846,7 +847,7 @@ function storeItemNode(item, options = {}) {
     version_code: 1,
     target_android_sdk_version: 21,
     external_signatures: [],
-    size: STORE_BINARY_SIZE,
+    size: binarySize(item),
     permissions: [],
     user_quality_rating: null,
     head_tracking: 'UNKNOWN',

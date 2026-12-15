@@ -28,6 +28,7 @@ const workerDir = mkdtempSync(join(tmpdir(), 'ghostvr-'));
 const workerPath = join(workerDir, 'worker.mjs');
 writeFileSync(workerPath, src);
 writeFileSync(join(workerDir, 'store_data.js'), readFileSync('src/store_data.js', 'utf8'));
+writeFileSync(join(workerDir, 'store_sizes.js'), readFileSync('src/store_sizes.js', 'utf8'));
 const { default: worker } = await import(workerPath);
 
 // A fresh module instance stands in for "a different Worker isolate". The whole
