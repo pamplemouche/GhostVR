@@ -388,7 +388,7 @@
 
 # virtual methods
 .method public fetchAssetList(Lcom/google/common/collect/ImmutableList;)Lcom/oculus/appmanager/assets/GenerateAssetListAndBinIdResponse;
-    .locals 10
+    .locals 14
     .annotation system Ldalvik/annotation/Signature;
         value = {
             "(",
@@ -463,20 +463,98 @@
 
     throw v1
 
-    .line 128
+    # GhostVR chunking patch: app_binary_info is a GET whose URL grows with
+    # every app (~96 chars/app encoded). Cloudflare closes the connection
+    # past a 16,296-char URL (measured: 170 apps pass, 171 fail), so the
+    # 562-app library request never reaches the backend and the whole
+    # refetch faults. Fetch in chunks of 150 apps and merge the info arrays.
+    # v1 = identifiers, v10 = merged AppInfo list, v11 = index,
+    # v12 = total, v13 = chunk end index.
     :cond_0
+    new-instance v10, Ljava/util/ArrayList;
+
+    invoke-direct {v10}, Ljava/util/ArrayList;-><init>()V
+
+    const/4 v11, 0x0
+
+    invoke-interface {v1}, Ljava/util/List;->size()I
+
+    move-result v12
+
+    :chunk_loop
+    if-ge v11, v12, :chunk_done
+
+    const/16 v13, 0x96
+
+    add-int v13, v11, v13
+
+    if-le v13, v12, :chunk_end_ok
+
+    move v13, v12
+
+    :chunk_end_ok
+    invoke-interface {v1, v11, v13}, Ljava/util/List;->subList(II)Ljava/util/List;
+
+    move-result-object v2
+
     :try_start_1
     iget-object v0, p0, Lcom/oculus/appmanager/assets/InstallWatcher;->mAssetsMethods:Lcom/oculus/appmanager/assets/AssetsMethods;
 
-    new-instance v2, Lcom/oculus/appmanager/assets/GenerateAssetListAndBinIdRequest;
+    new-instance v3, Lcom/oculus/appmanager/assets/GenerateAssetListAndBinIdRequest;
 
-    invoke-direct {v2, v1}, Lcom/oculus/appmanager/assets/GenerateAssetListAndBinIdRequest;-><init>(Ljava/util/List;)V
+    invoke-direct {v3, v2}, Lcom/oculus/appmanager/assets/GenerateAssetListAndBinIdRequest;-><init>(Ljava/util/List;)V
 
-    invoke-virtual {v0, v2}, Lcom/oculus/appmanager/assets/AssetsMethods;->getAssetListAndBinId(Lcom/oculus/appmanager/assets/GenerateAssetListAndBinIdRequest;)Lcom/oculus/appmanager/assets/GenerateAssetListAndBinIdResponse;
+    invoke-virtual {v0, v3}, Lcom/oculus/appmanager/assets/AssetsMethods;->getAssetListAndBinId(Lcom/oculus/appmanager/assets/GenerateAssetListAndBinIdRequest;)Lcom/oculus/appmanager/assets/GenerateAssetListAndBinIdResponse;
     :try_end_1
     .catch Lcom/oculus/http/core/base/ApiException; {:try_start_1 .. :try_end_1} :catch_0
 
-    move-result-object v0
+    move-result-object v2
+
+    if-eqz v2, :chunk_next
+
+    iget-object v2, v2, Lcom/oculus/appmanager/assets/GenerateAssetListAndBinIdResponse;->appBinaryInfo:Lcom/oculus/appmanager/assets/GenerateAssetListAndBinIdResponse$AppBinaryInfo;
+
+    if-eqz v2, :chunk_next
+
+    iget-object v2, v2, Lcom/oculus/appmanager/assets/GenerateAssetListAndBinIdResponse$AppBinaryInfo;->info:[Lcom/oculus/appmanager/assets/GenerateAssetListAndBinIdResponse$AppInfo;
+
+    if-eqz v2, :chunk_next
+
+    invoke-static {v2}, Ljava/util/Arrays;->asList([Ljava/lang/Object;)Ljava/util/List;
+
+    move-result-object v2
+
+    invoke-interface {v10, v2}, Ljava/util/List;->addAll(Ljava/util/Collection;)Z
+
+    :chunk_next
+    move v11, v13
+
+    goto :chunk_loop
+
+    :chunk_done
+    new-instance v0, Lcom/oculus/appmanager/assets/GenerateAssetListAndBinIdResponse;
+
+    invoke-direct {v0}, Lcom/oculus/appmanager/assets/GenerateAssetListAndBinIdResponse;-><init>()V
+
+    new-instance v2, Lcom/oculus/appmanager/assets/GenerateAssetListAndBinIdResponse$AppBinaryInfo;
+
+    invoke-direct {v2}, Lcom/oculus/appmanager/assets/GenerateAssetListAndBinIdResponse$AppBinaryInfo;-><init>()V
+
+    iput-object v2, v0, Lcom/oculus/appmanager/assets/GenerateAssetListAndBinIdResponse;->appBinaryInfo:Lcom/oculus/appmanager/assets/GenerateAssetListAndBinIdResponse$AppBinaryInfo;
+
+    invoke-interface {v10}, Ljava/util/List;->size()I
+
+    move-result v12
+
+    new-array v13, v12, [Lcom/oculus/appmanager/assets/GenerateAssetListAndBinIdResponse$AppInfo;
+
+    invoke-interface {v10, v13}, Ljava/util/List;->toArray([Ljava/lang/Object;)[Ljava/lang/Object;
+
+    move-result-object v13
+
+    check-cast v13, [Lcom/oculus/appmanager/assets/GenerateAssetListAndBinIdResponse$AppInfo;
+
+    iput-object v13, v2, Lcom/oculus/appmanager/assets/GenerateAssetListAndBinIdResponse$AppBinaryInfo;->info:[Lcom/oculus/appmanager/assets/GenerateAssetListAndBinIdResponse$AppInfo;
 
     return-object v0
 .end method
