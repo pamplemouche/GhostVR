@@ -881,3 +881,18 @@ keeps only the `com.oculus.horizon.api.common.Item` Gson fields (plus
 `__typename` and `is_viewer_entitled` for the VR library tiles), and the
 `entitlements` root answers only the connection: ~0.87 MB, guarded by a
 <1 MB test in `tools/tests/test_backend.mjs`.
+
+But lean has a floor: `AppInternalConverter.toApp()` dereferences
+`item.thumbnail.uri` with no null guard, so dropping `thumbnail` faulted
+every refetch at the first node and the library never populated (found
+2026-12-15). `entitlementItemNode()` therefore re-adds `thumbnail: {uri}`
+only. Two more refetch traps from the same audit: `external_signatures`
+is `String[]` on `GenerateUpdateInfoResponse$AndroidBinary` (a string
+fails Gson for the whole update), and `InstallWatcher.fetchAssetList()`
+sends `app_binary_info` for **all** library apps as a GET - at 562 apps
+the URL is ~56 KB and Cloudflare resets the connection (cutoff between
+15 and 20 KB), so the assets step faults until the catalogue shrinks
+below ~150 entitlements or the client chunks/POSTs. OCMS crash reports
+(ACRA) go to `/mobile/generic_android_crash_logs/<fb_app_id>`, not
+`/report_bug`; that prefix is routed to `handleBugReport` so stack
+traces land in the Worker log.

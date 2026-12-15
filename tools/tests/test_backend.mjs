@@ -256,6 +256,16 @@ console.log('\n--- crash reports are captured, not dropped ---');
   check('report_bug accepted', r.status === 200 && b.success === true, JSON.stringify(b));
   check('the stack trace was logged', seen.some((line) => line.includes('NullPointerException')),
     seen.join(' | ').slice(0, 200));
+  // OCMS ACRA actually posts to /mobile/generic_android_crash_logs/<id>.
+  const seen2 = [];
+  console.log = (...args) => { seen2.push(args.join(' ')); };
+  const rAcra = await call('/mobile/generic_android_crash_logs/123456', {
+    method: 'POST', body: 'ACRA stack: UnsatisfiedLinkError',
+  });
+  await rAcra.json();
+  console.log = original;
+  check('the ACRA endpoint is routed to the crash log',
+    seen2.some((line) => line.includes('UnsatisfiedLinkError')), seen2.join(' | ').slice(0, 200));
 }
 
 console.log('\n--- gatekeepers: the VR shell fetches 133 of them at once ---');
@@ -295,6 +305,16 @@ console.log('\n--- gatekeepers: the VR shell fetches 133 of them at once ---');
     br.data[0].results.length === 2, `got ${br.data[0].results.length}: ${JSON.stringify(br.data[0].results)}`);
   check('repeated projects[] keeps the order', br.data[0].results[0] === true && br.data[0].results[1] === false,
     JSON.stringify(br.data[0].results));
+  // Same repeated key in a form body must not collapse to the last value.
+  const rf2 = await call('/oculus/features', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: 'projects[]=oculus_horizon_feed&projects[]=oculus_oculus_does_not_exist',
+  });
+  const bf2 = await rf2.json();
+  check('repeated form projects[] keeps every value',
+    bf2.data[0].results.length === 2 && bf2.data[0].results[0] === true,
+    JSON.stringify(bf2.data[0].results));
 
   // Indexed keys must be read in index order, not in query-string order.
   const rq = await call('/oculus/features?projects[1]=oculus_oculus_does_not_exist&projects[0]=oculus_horizon_feed');
@@ -519,6 +539,10 @@ console.log('\n--- OCMS: the library queries carry their arguments in `variables
       && !('supported_binaries' in (n.item || {}))
       && !('current_offer' in (n.item || {}))),
     JSON.stringify(Object.keys(entNodes?.[0]?.item || {})));
+  // AppInternalConverter.toApp() dereferences item.thumbnail.uri unguarded.
+  check('every entitlement item carries thumbnail.uri (unguarded client deref)',
+    (entNodes || []).every((n) => typeof n.item?.thumbnail?.uri === 'string'),
+    JSON.stringify(entNodes?.[0]?.item?.thumbnail));
   check('the entitlements response stays under 1 MB',
     JSON.stringify(bEnt2).length < 1_000_000,
     `${JSON.stringify(bEnt2).length} bytes for ${(entNodes || []).length} nodes`);
@@ -552,6 +576,9 @@ console.log('\n--- OCMS: the library queries carry their arguments in `variables
   check('the update declares a size',
     typeof updates?.[0]?.new_binary?.size === 'number' && updates[0].new_binary.size > 0,
     String(updates?.[0]?.new_binary?.size));
+  check('external_signatures is an array (the model declares String[])',
+    Array.isArray(updates?.[0]?.new_binary?.external_signatures),
+    JSON.stringify(updates?.[0]?.new_binary?.external_signatures));
   check('version_code is a number (the model declares long)',
     typeof updates?.[0]?.new_binary?.version_code === 'number',
     JSON.stringify(updates?.[0]?.new_binary?.version_code));

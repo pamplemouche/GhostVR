@@ -251,7 +251,7 @@ async function readParams(request, url) {
             }
           }
         } else {
-          for (const [key, value] of new URLSearchParams(text)) params.set(key, value);
+          for (const [key, value] of new URLSearchParams(text)) params.append(key, value);
         }
       }
     } catch (error) {
@@ -728,11 +728,11 @@ function updateForAppId(appId) {
         // `AndroidBinary extends UpdateBinary`, and the installer puts the
         // checksum and signature straight into `UpdateConfig`, so they are
         // present-and-empty rather than null. `external_signatures` is declared
-        // `String` on the model even though the query aliases it as a list, so
-        // the empty string is the shape it can actually deserialize.
+        // `String[]` on GenerateUpdateInfoResponse$AndroidBinary, so it must be
+        // a JSON array; a string fails Gson deserialization of the whole update.
         checksum_hash: '',
         apk_cert_signature: '',
-        external_signatures: '',
+        external_signatures: [],
         version_code: 0,
         // No OBB in the vault catalogue; the field is concrete on the model, so
         // it is null rather than absent. `hasObbUpdate()` null-guards it.
@@ -864,6 +864,7 @@ function storeItemNode(item, options = {}) {
     user_interaction_mode_names: [],
     supported_in_app_languages: [],
     supported_input_devices_list: [],
+    share_capabilities: [],
     required_input_device: null,
     supported_player_modes: [],
     genre_names: [],
@@ -1083,7 +1084,9 @@ function appStorePayload() {
  * library refetch on a GearVR-era phone - and OCMS refetches on every
  * relaunch, so a crash-looping OCMS pays that parse every couple of seconds.
  * `is_viewer_entitled` stays for the VR library tiles, which read the same
- * connection through Relay.
+ * connection through Relay. `thumbnail` must stay too: OCMS
+ * AppInternalConverter.toApp() dereferences item.thumbnail.uri with no null
+ * guard, so dropping it faulted every library refetch at the first node.
  */
 function entitlementItemNode(item) {
   const node = storeItemNode(item);
@@ -1098,7 +1101,10 @@ function entitlementItemNode(item) {
     'quality_ratings_by_viewer', 'share_capabilities',
     'supported_input_devices_list', 'supported_player_modes',
   ];
-  return Object.fromEntries(keep.filter((key) => key in node).map((key) => [key, node[key]]));
+  const kept = Object.fromEntries(keep.filter((key) => key in node).map((key) => [key, node[key]]));
+  // Only uri is dereferenced; the full image object x562 nodes broke 1 MB.
+  kept.thumbnail = { uri: node.thumbnail?.uri || '' };
+  return kept;
 }
 
 function activeEntitlementsPayload() {
@@ -1388,6 +1394,7 @@ function handleRequiredVersions() {
     required_version: 0,
     update_required: false,
     required_mobile_versions: [],
+    required_versions: [],
   });
 }
 
@@ -1827,7 +1834,12 @@ async function route(request, url, session) {
     return json({ success: true });
   }
 
-  if (match(path, method, [[null, '/report_bug'], [null, '/bugs']])) return handleBugReport(request, url);
+  if (match(path, method, [[null, '/report_bug'], [null, '/bugs']])
+    || path.includes('/mobile/generic_android_crash_logs/')) {
+    // OCMS ACRA posts to /mobile/generic_android_crash_logs/<fb_app_id>, not
+    // /report_bug; unrouted, it got the generic 200 and deleted the report.
+    return handleBugReport(request, url);
+  }
   if (match(path, method, [[null, '/logging_client_events'], [null, '/method/logging.clientevent']])) {
     return handleLogging();
   }
