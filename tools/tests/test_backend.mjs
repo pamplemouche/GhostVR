@@ -633,5 +633,33 @@ activeWorker = await freshIsolate();
 r = await call('/oculus/pamp/me');
 check('still signed out on a fresh isolate', (await r.json()).authenticated === false);
 
+console.log('\n--- mutation roots and viewer fields (deep audit 2026-12-15) ---');
+{
+  const mut = await call('/oculus/graphql?doc=' + encodeURIComponent(
+    'Mutation PartyJoin : Payload { party_join(<input>) { client_mutation_id, party { id } } }')
+    + '&query_params=' + encodeURIComponent(JSON.stringify({ input: {} })));
+  const bMut = await mut.json();
+  check('capitalised named mutation lands on its field root',
+    bMut.party_join !== undefined && bMut.viewer === undefined, JSON.stringify(bMut).slice(0, 160));
+  check('mutation payload carries client_mutation_id',
+    bMut.party_join?.client_mutation_id === 'ghostvr', JSON.stringify(bMut.party_join?.client_mutation_id));
+  const vw = await call('/oculus/graphql?doc=' + encodeURIComponent(
+    'query { viewer { social_settings_info { has_seen_nux_on_android }, featured_events { nodes { id } } } }'));
+  const bVw = await vw.json();
+  check('viewer carries social_settings_info (validate() throws without it)',
+    bVw.viewer?.social_settings_info !== undefined, JSON.stringify(Object.keys(bVw.viewer || {})));
+  check('viewer carries featured_events.nodes',
+    Array.isArray(bVw.viewer?.featured_events?.nodes), JSON.stringify(bVw.viewer?.featured_events));
+  const ach = await call('/oculus/graphql?doc=' + encodeURIComponent(
+    'query { node(user) { active_android_entitlements { has_displayable_achievements } } }'));
+  const achText = await ach.text();
+  check('achievements query does not build the 562 entitlements',
+    achText.length < 100_000, `${achText.length} bytes`);
+  const qe = await call('/sessionless_test_experiment_members');
+  const bQe = await qe.json();
+  check('sessionless QE answers an empty set, not the generic body',
+    Array.isArray(bQe.data), JSON.stringify(bQe).slice(0, 120));
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -549,8 +549,16 @@ const GRAPHQL_PAYLOAD = {"accepted_friend_requester":{"all_payment_methods":{"no
 
 /** Root field of an operation, e.g. `query X { viewer { .. } }` -> `viewer`. */
 function rootFieldOf(raw) {
-  let q = String(raw || '').replace(/^\s*(query|mutation)\b/, '').trim();
-  q = q.replace(/^\s*\([^)]*\)/, '');
+  // Operation forms in the wild: `query { f }`, `query($input: X) { f }`,
+  // `Mutation Name : Payload { f(<input>) }` (capitalised, named, typed),
+  // and call-style `me() { .. }`. All of them must land on the first field.
+  let q = String(raw || '').trim();
+  const hadKeyword = /^(?:query|mutation)\b/i.test(q);
+  q = q.replace(/^(?:query|mutation)\b/i, '').trim();
+  // Operation name only after a keyword; bare `viewer { .. }` is a field.
+  if (hadKeyword) q = q.replace(/^[A-Za-z_]\w*\s*(?=[:({])/, '').trim();
+  q = q.replace(/^\([^)]*\)/, '').trim();
+  q = q.replace(/^:\s*[A-Za-z_]\w*/, '').trim();
   if (q.startsWith('{')) {
     const braced = /^\s*\{\s*(?:(\w+)\s*:\s*)?([A-Za-z_]\w*)/.exec(q);
     return braced ? braced[1] || braced[2] : null;
@@ -600,6 +608,11 @@ const VIEWER_ONLY_FIELDS = [
   'privacy_friends',
   'privacy_real_world_identity',
   'feed',
+  // Dereferenced unguarded by their models (HasSeenNuxResponse.validate
+  // throws without social_settings_info; events read .nodes directly).
+  'social_settings_info',
+  'featured_events',
+  'individual_events',
 ];
 
 // ---------------------------------------------------------------------------
@@ -670,9 +683,13 @@ function libraryUpdateResponse(params) {
  * the catalogue, so `edges` is empty rather than null (the model declares it
  * `@Nullable`, but an empty list keeps `Assets` from having to null-check).
  *
- * The query is unreachable in this build - nothing references `AssetsMethods`
- * outside its own package, and `Assets.getAssetList()` reads a local SQLite
- * table - so this is here for completeness rather than to fix a live failure.
+ * Reachable on every library refetch: LibraryCacheRefresher ->
+ * InstallWatcher.fetchAssetList() sends it as a GET for ALL library apps.
+ * At 562 entitlements the URL is ~54 KB and Cloudflare closes the
+ * connection (measured cutoff: 16,296-char URL), so the refetch faults
+ * here until entitlements shrink below ~170 or the client chunks/POSTs.
+ * An empty/partial `info` is tolerated client-side; the request size is
+ * the blocker, not this response.
  */
 function assetListResponse(params) {
   return {
@@ -1162,10 +1179,16 @@ function graphqlResponse(params, session) {
   // The entitlement connection is per-account and built from the catalogue.
   // Only a query that actually selects it pays for it - building all 562 nodes
   // for every unrelated request would be a lot of wasted work.
-  const ownsEntitlements = haystack.includes('active_android_entitlements');
+  // Only roots that select the connection itself get the 562 nodes; a
+  // node(user) achievements query mentioning it must not pay for them.
+  const ownsEntitlements = haystack.includes('active_android_entitlements')
+    && !haystack.includes('has_displayable_achievements');
   const entitlements = ownsEntitlements ? activeEntitlementsPayload() : null;
   if (!USER_ROOTS.has(root)) {
-    if (!ownsEntitlements) return { [root]: payload };
+    if (!ownsEntitlements) {
+      // Mutation payloads select client_mutation_id; the table lacks it.
+      return { [root]: { ...payload, client_mutation_id: 'ghostvr' } };
+    }
     // `entitlements: me { active_android_entitlements { ... } }` selects only
     // the connection under its root. Answering the whole superset payload
     // alongside it made OCMS parse the entire response table on every
@@ -1834,6 +1857,12 @@ async function route(request, url, session) {
     return json({ success: true });
   }
 
+  if (match(path, method, [[null, '/sessionless_test_experiment_members']])) {
+    return json({ data: [] });
+  }
+  if (match(path, method, [[null, '/bundle_configuration']])) {
+    return json({ bundle_configuration: '{}' });
+  }
   if (match(path, method, [[null, '/report_bug'], [null, '/bugs']])
     || path.includes('/mobile/generic_android_crash_logs/')) {
     // OCMS ACRA posts to /mobile/generic_android_crash_logs/<fb_app_id>, not

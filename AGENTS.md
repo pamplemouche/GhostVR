@@ -896,3 +896,12 @@ below ~150 entitlements or the client chunks/POSTs. OCMS crash reports
 (ACRA) go to `/mobile/generic_android_crash_logs/<fb_app_id>`, not
 `/report_bug`; that prefix is routed to `handleBugReport` so stack
 traces land in the Worker log.
+
+GraphQL roots: documents arrive as `query { f }`, `query($input) { f }`,
+`Mutation Name : Payload { f(<input>) }` and call-style `me() { .. }`.
+`rootFieldOf()` must handle all four (case, operation name, `: Payload`,
+variable definitions) or the answer falls back to the `viewer` shape and
+44 of 81 smali documents deserialize to null fields (party, orders,
+FBConnect, events - found 2026-12-15). Mutation payloads need
+`client_mutation_id`. The `app_binary_info` GET cutoff is measured:
+URL max 16,296 chars, so ~170 entitlements max for the refetch chain.
